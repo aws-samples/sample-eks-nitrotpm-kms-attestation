@@ -1,0 +1,39 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+# Exposes /dev/tpmrm0 as extended resource devic.es/tpmrm (count=8 -> up to 8 pods per node may request it)
+# Only on the eksntpm TPM node group (nitrotpm=true). Third-party plugin: https://github.com/squat/generic-device-plugin
+# Exposes only tpmrm (no raw /dev/tpm0); nodeSelector narrowed to the eksntpm-tpm node group (shared cluster).
+# Image pinned by digest: index digest of ghcr.io/squat/generic-device-plugin:latest resolved at the time of writing
+# (docker buildx imagetools inspect); the name carries the sample prefix so it cannot clash with a cluster-wide plugin.
+# Hardening, tested on a NitroTPM node: not privileged, read-only root file system, no capabilities, seccomp RuntimeDefault, only /dev/tpmrm0 mounted.
+# It runs as root on purpose: /var/lib/kubelet/device-plugins is root:root 0755; as uid 65534 the plugin stops with "bind: permission denied".
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: eksntpm-tpm-device-plugin, namespace: kube-system, labels: {app: eksntpm-tpm-device-plugin, project: eksntpm}}
+spec:
+  selector: {matchLabels: {app: eksntpm-tpm-device-plugin}}
+  template:
+    metadata: {labels: {app: eksntpm-tpm-device-plugin, project: eksntpm}}
+    spec:
+      priorityClassName: system-node-critical
+      nodeSelector: {nitrotpm: "true", eks.amazonaws.com/nodegroup: eksntpm-tpm}
+      tolerations: [{operator: Exists}]
+      securityContext: {seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: device-plugin
+        image: ghcr.io/squat/generic-device-plugin@sha256:dc192e164c69b03f156765793a1be62ca437709ae477b27ca7d8f3dcf5021576
+        args:
+        - --device
+        - '{"name": "tpmrm", "groups": [{"count": 8, "paths": [{"path": "/dev/tpmrm0"}]}]}'
+        resources: {requests: {cpu: 20m, memory: 20Mi}, limits: {cpu: 50m, memory: 40Mi}}
+        securityContext:
+          privileged: false                # tested: the plugin registers and a pod gets /dev/tpmrm0 without it
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+        volumeMounts:
+        - {name: device-plugin, mountPath: /var/lib/kubelet/device-plugins}
+        - {name: dev, mountPath: /dev/tpmrm0}      # only the TPM device, not the whole /dev of the node
+      volumes:
+      - {name: device-plugin, hostPath: {path: /var/lib/kubelet/device-plugins}}
+      - {name: dev, hostPath: {path: /dev/tpmrm0, type: CharDevice}}

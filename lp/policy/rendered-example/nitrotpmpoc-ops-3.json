@@ -1,0 +1,156 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "IamRolePolicyTagged",
+      "Effect": "Allow",
+      "Action": [
+        "iam:PutRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:DetachRolePolicy"
+      ],
+      "Resource": [
+        "arn:aws:iam::<ACCOUNT>:role/nitrotpmpoc-p2-node-role",
+        "arn:aws:iam::<ACCOUNT>:role/nitrotpmpoc-p2-builder-role"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/Project": "nitrotpmpoc",
+          "iam:PermissionsBoundary": "arn:aws:iam::<ACCOUNT>:policy/nitrotpmpoc-boundary"
+        }
+      }
+    },
+    {
+      "Sid": "IamModifyTagged",
+      "Effect": "Allow",
+      "Action": [
+        "iam:DeleteRole",
+        "iam:AddRoleToInstanceProfile",
+        "iam:RemoveRoleFromInstanceProfile",
+        "iam:DeleteInstanceProfile"
+      ],
+      "Resource": [
+        "arn:aws:iam::<ACCOUNT>:role/nitrotpmpoc-p2-node-role",
+        "arn:aws:iam::<ACCOUNT>:role/nitrotpmpoc-p2-builder-role",
+        "arn:aws:iam::<ACCOUNT>:instance-profile/nitrotpmpoc-p2-builder-role"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/Project": "nitrotpmpoc"
+        }
+      }
+    },
+    {
+      "Sid": "IamAttach",
+      "Effect": "Allow",
+      "Action": "iam:AttachRolePolicy",
+      "Resource": [
+        "arn:aws:iam::<ACCOUNT>:role/nitrotpmpoc-p2-node-role",
+        "arn:aws:iam::<ACCOUNT>:role/nitrotpmpoc-p2-builder-role"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/Project": "nitrotpmpoc",
+          "iam:PermissionsBoundary": "arn:aws:iam::<ACCOUNT>:policy/nitrotpmpoc-boundary"
+        },
+        "ArnEquals": {
+          "iam:PolicyARN": [
+            "arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy",
+            "arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy",
+            "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly",
+            "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "IamPassRole",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": [
+        "arn:aws:iam::<ACCOUNT>:role/nitrotpmpoc-p2-node-role",
+        "arn:aws:iam::<ACCOUNT>:role/nitrotpmpoc-p2-builder-role"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": [
+            "ec2.amazonaws.com",
+            "eks.amazonaws.com"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "IamEksSlr",
+      "Effect": "Allow",
+      "Action": "iam:CreateServiceLinkedRole",
+      "Resource": "arn:aws:iam::<ACCOUNT>:role/aws-service-role/eks-nodegroup.amazonaws.com/AWSServiceRoleForAmazonEKSNodegroup",
+      "Condition": {
+        "StringEquals": {
+          "iam:AWSServiceName": "eks-nodegroup.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "KmsCreateKey",
+      "Effect": "Allow",
+      "Action": "kms:CreateKey",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/Project": "nitrotpmpoc",
+          "aws:RequestedRegion": "<REGION>"
+        },
+        "ForAllValues:StringEquals": {
+          "aws:TagKeys": [
+            "Project"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "KmsTagOnCreate",
+      "Effect": "Allow",
+      "Action": "kms:TagResource",
+      "Resource": "arn:aws:kms:<REGION>:<ACCOUNT>:key/*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/Project": "nitrotpmpoc",
+          "aws:ResourceTag/Project": "nitrotpmpoc",
+          "aws:RequestedRegion": "<REGION>"
+        },
+        "ForAllValues:StringEquals": {
+          "aws:TagKeys": [
+            "Project"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "KmsAlias",
+      "Effect": "Allow",
+      "Action": [
+        "kms:CreateAlias",
+        "kms:DeleteAlias"
+      ],
+      "Resource": "arn:aws:kms:<REGION>:<ACCOUNT>:alias/nitrotpmpoc-*"
+    },
+    {
+      "Sid": "SsmSendTagged",
+      "Effect": "Allow",
+      "Action": "ssm:SendCommand",
+      "Resource": "arn:aws:ec2:<REGION>:<ACCOUNT>:instance/*",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/Project": "nitrotpmpoc"
+        }
+      }
+    },
+    {
+      "Sid": "SsmSendDoc",
+      "Effect": "Allow",
+      "Action": "ssm:SendCommand",
+      "Resource": "arn:aws:ssm:<REGION>::document/AWS-RunShellScript"
+    }
+  ]
+}

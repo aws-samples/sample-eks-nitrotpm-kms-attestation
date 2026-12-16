@@ -1,0 +1,9 @@
+#!/bin/bash
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+# Import /etc/eks/pause.tar into containerd (k8s.io namespace) if the sandbox image is missing, and pin it
+# (same labels as the EKS AMI's cache-pause-container).
+TAG=localhost/kubernetes/pause:latest
+if ctr -n k8s.io images ls -q 2>/dev/null | grep -qx "$TAG"; then echo "eksntpm-import-pause: $TAG present"; exit 0; fi
+ctr -n k8s.io images import /etc/eks/pause.tar && ctr -n k8s.io images label "$TAG" io.cri-containerd.pinned=pinned \
+  && echo "eksntpm-import-pause: imported $TAG"

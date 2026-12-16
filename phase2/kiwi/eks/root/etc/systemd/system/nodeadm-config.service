@@ -1,0 +1,17 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+# eksntpm phase 2: copy of the EKS AMI unit, but the NodeConfig is baked into the image
+# (/etc/eks/nodeadm.d/, measured as part of the dm-verity root); EC2 userdata is NOT read.
+[Unit]
+Description=EKS Nodeadm Config
+Documentation=https://github.com/awslabs/amazon-eks-ami
+After=systemd-networkd-wait-online.service eksntpm-data-disk.service
+Requires=eksntpm-data-disk.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/nodeadm init --skip run --config-source file:///etc/eks/nodeadm.d/ --config-cache /run/eks/nodeadm/config.json
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target

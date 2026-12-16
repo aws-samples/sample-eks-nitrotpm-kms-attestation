@@ -1,0 +1,44 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+# Files copied from the EKS AL2023 AMI root (COPY_AMI_ID = copy of an amazon-eks-node-al2023-x86_64-standard-1.34-<build date> AMI)
+# into the KIWI overlay root by phase2/build/40-build-eks.sh. One absolute path per line; a trailing / means "create the
+# directory" (copied empty). These are the files on the source AMI NOT owned by any rpm (rpm -qf), minus what we do not want:
+#   not copied: cloud-init / update-motd / dkms / efa / nvidia helpers, ebs-initialize units, bootstrap.sh stub,
+#   nodeadm-config.service + nodeadm-run.service (replaced by phase2/kiwi/eks/root/ versions that read only the baked
+#   NodeConfig), sysconfig network-scripts (legacy), setup-local-disks, set-kernel-arg.
+# Packages (containerd, runc, nerdctl, soci-snapshotter, iptables-nft, ...) are installed by KIWI from the AL2023 repo
+# at the source AMI's versions instead (see appliance.kiwi).
+/usr/bin/nodeadm
+/usr/bin/nodeadm-internal
+/usr/bin/kubelet
+/usr/bin/imds
+/usr/bin/vercmp
+/usr/bin/cache-pause-container
+/etc/eks/image-credential-provider/ecr-credential-provider
+/etc/eks/pause.tar
+/etc/eks/release
+/etc/eks/kubelet-version.txt
+/etc/eks/containerd-version.txt
+/etc/eks/log-collector-script/eks-log-collector.sh
+/etc/eks/nodeadm.d/
+/etc/systemd/system/nodeadm-boot-hook.service
+/etc/systemd/system/kubelet.service
+/etc/systemd/system/runtime.slice
+/etc/systemd/system/containerd.service.d/00-runtime-slice.conf
+/etc/systemd/system/udev-net-manager@.service
+/etc/systemd/system/cni-cache-reset.service
+/etc/systemd/system/soci-snapshotter.service
+/etc/systemd/system/soci-snapshotter.socket
+/etc/systemd/system/amazon-ssm-agent.service.d/00-oom-score.conf
+/etc/systemd/network/99-default.link.d/99-no-policy.conf
+/etc/systemd/networkd.conf.d/80-release.conf
+/etc/sysctl.d/99-kubernetes-cri.conf
+/etc/sysctl.d/99-amazon.conf
+/etc/sysctl.d/67-eks-reserved-ports.conf
+/etc/modules-load.d/iptables.conf
+/etc/modules-load.d/containerd.conf
+/etc/udev/rules.d/90-eks.rules
+/etc/udev/rules.d/99-vpc-policy-routes.rules
+/opt/cni/bin/
+/etc/cni/net.d/
+/etc/kubernetes/manifests/

@@ -1,0 +1,1 @@
+{"critical":{"identity":{"docker-reference":"123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/eksntpm-demo"},"image":{"docker-manifest-digest":"sha256:dafe0718a5296ebf7c78430232e3b2e36883948fbc94d428ad22c1fd584d2ee9"},"type":"cosign container image signature"},"optional":{"app":"wallet"}}

@@ -1,0 +1,34 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+# Namespace-scoped guardrails for key-broker CLIENT namespaces (docs/design.md, "Known gaps and phase 2", item 7).
+# Applied by lp/10-deploy.sh to namespace kbdemo:  kubectl apply -f k8s/guardrails.yaml
+# For another client namespace copy the Namespace + ResourceQuota and change the namespace name.
+# Replace eksntpm with your PREFIX (infra/99-cleanup.sh only deletes namespaces labelled project=<PREFIX>);
+# lp/10-deploy.sh does exactly that: sed "s/eksntpm/$PREFIX/g" k8s/guardrails.yaml | kubectl apply -f -
+#
+# - ResourceQuota: pods in a client namespace can never be granted the TPM device (devic.es/tpmrm). Clients only talk
+#   to the broker over its UDS; only namespace key-broker needs the device. (Quota on an extended resource is only
+#   valid with the requests. prefix; extended resources always have requests == limits, so requests.devic.es/tpmrm=0
+#   also blocks pods that only set limits.)
+#   CAVEAT: the quota only covers pods that REQUEST devic.es/tpmrm. A privileged container in the namespace sees every
+#   host device (including /dev/tpmrm0) without requesting it, and is effectively node root (it can mount the node
+#   disk and read the broker's projected Pod Identity token). PSA "privileged" (needed for the hostPath below) allows
+#   privileged pods, so the quota alone does NOT stop that: use policy 3 (eksntpm-client-no-host-access) in
+#   k8s/guardrails-admission.example.yaml, which denies privileged / hostPID / hostNetwork / hostIPC / added capabilities.
+# - Label key-broker-client=true: selects the namespace for the hostPath policy in
+#   k8s/guardrails-admission.example.yaml (example only, not applied by the scripts).
+# - PSA: client pods need a hostPath volume (/run/key-broker/sock), which Pod Security "baseline"/"restricted" forbid,
+#   so a client namespace can at most run PSA "privileged". The admission example narrows hostPath to that one
+#   directory, read-only, and (policy 3) forbids privileged containers and host namespaces.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kbdemo
+  labels: {project: eksntpm, key-broker-client: "true"}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: eksntpm-no-tpm-device, namespace: kbdemo, labels: {project: eksntpm}}
+spec:
+  hard:
+    requests.devic.es/tpmrm: "0"

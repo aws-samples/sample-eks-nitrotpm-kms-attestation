@@ -1,0 +1,18 @@
+{"Version":"2012-10-17","Statement":[
+ {"Sid":"Admin","Effect":"Allow","Principal":{"AWS":"arn:aws:iam::__ACCOUNT__:root"},"Action":"kms:*","Resource":"*"},
+ {"Sid":"AllowEncryptByKeyAdmin","Effect":"Allow","Principal":{"AWS":"__OPERATOR_ARN__"},"Action":["kms:Encrypt","kms:DescribeKey"],"Resource":"*"},
+ {"Sid":"AllowAttestedDecryptByBroker","Effect":"Allow","Principal":{"AWS":"__BROKER_ROLE_ARN__"},"Action":"kms:Decrypt","Resource":"*",
+  "Condition":{"StringEqualsIgnoreCase":{"kms:RecipientAttestation:NitroTPMPCR4":__PCR4_LIST__,"kms:RecipientAttestation:NitroTPMPCR7":__PCR7_LIST__},
+               "StringEquals":{"aws:PrincipalTag/eks-cluster-arn":"__CLUSTER_ARN__"}}},
+ {"Sid":"DenyDecryptWithoutApprovedPCR4","Effect":"Deny","Principal":"*","Action":"kms:Decrypt","Resource":"*",
+  "Condition":{"StringNotEqualsIgnoreCase":{"kms:RecipientAttestation:NitroTPMPCR4":__PCR4_LIST__}}},
+ {"Sid":"DenyDecryptWithoutApprovedPCR7","Effect":"Deny","Principal":"*","Action":"kms:Decrypt","Resource":"*",
+  "Condition":{"StringNotEqualsIgnoreCase":{"kms:RecipientAttestation:NitroTPMPCR7":__PCR7_LIST__}}},
+ {"Sid":"DenyDecryptWithoutAppContext","Effect":"Deny","Principal":"*","Action":"kms:Decrypt","Resource":"*",
+  "Condition":{"Null":{"kms:EncryptionContext:app":"true"}}},
+ {"Sid":"DenyReEncryptFrom","Effect":"Deny","Principal":"*","Action":"kms:ReEncryptFrom","Resource":"*"},
+ {"Sid":"DenyDecryptExceptBrokerRole","Effect":"Deny","Principal":"*","Action":"kms:Decrypt","Resource":"*",
+  "Condition":{"ArnNotEquals":{"aws:PrincipalArn":"__BROKER_ROLE_ARN__"}}},
+ {"Sid":"DenyDecryptOutsideCluster","Effect":"Deny","Principal":"*","Action":"kms:Decrypt","Resource":"*",
+  "Condition":{"StringNotEquals":{"aws:PrincipalTag/eks-cluster-arn":"__CLUSTER_ARN__"}}}
+]}

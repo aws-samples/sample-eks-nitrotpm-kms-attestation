@@ -1,0 +1,107 @@
+THREAT MODEL: release secrets only to signed images on attested Amazon EKS nodes, least-privilege deployment (sample)
+
+Scope: this sample code (infra/, broker/, k8s/, ci/, phase2/, lp/, tests/) and the way it is meant to be run. It is for
+non-production use and learning. Status: written by the authors for the security review; it is not a formal assessment.
+
+1. ASSETS
+  - The plaintext of the secrets that applications read (demo secrets in the sample).
+  - The release keys in AWS KMS, the cosign signing key, and the approved PCR4/12/13 lists in the release key policies.
+  - The node images, the demo images and signatures in ECR, broker/cosign.pub, and the policies <PREFIX>-ops, -ops-2, -ops-3
+    and <PREFIX>-boundary (they decide what the ops machine can do).
+
+2. WHO RUNS WHAT, WITH WHICH PRIVILEGES
+  - An administrator runs lp/admin/apply-policies.sh once: it creates <PREFIX>-boundary (attached to no role) and the ops
+    policies and attaches the ops policies to an existing role of the ops machine.
+  - An operator runs lp/ scripts on the ops machine, which has only the ops role. That role cannot call kms:Decrypt or
+    secretsmanager:GetSecretValue and cannot start SSM sessions; it changes only resources tagged Project=<PREFIX> in
+    one Region; the two roles it creates (fixed names) must carry the boundary. It administers the release key policy
+    (PutKeyPolicy), so it is a root of trust. The low-level scripts (infra/, phase2/) need wide permissions. Application
+    owners run lp/biz/onboard.sh there; their pods get no TPM device and no IAM role.
+  - The build host (EC2, no inbound access, managed through SSM) builds and uploads the image; its role is capped by the
+    boundary. Phase 2 nodes run the baked image, the broker is a systemd service (uid 0, no capabilities); the node role
+    may call kms:Decrypt on the release key only; the key policy adds PCR4/12/13, role, VPC and encryption context.
+    With ENABLE_SSM=false (default) a node has no login; with true an SSM session is root and is not visible in the PCRs.
+
+3. INPUTS
+  - lp/lp.env (and the config.env that lp generates): account, Region, cluster, subnets, instance types, ENABLE_SSM, node
+    group labels. Administrator and operator must use the same values (they are written into the policies).
+  - Secret plaintext for ci/seal-secret.sh or lp/biz/onboard.sh (name maps to <PREFIX>/p2-<name>, bound to the application
+    by the encryption context app); image references for ci/sign.sh; images and .sig tags in ECR (untrusted until verified).
+  - The official EKS AMI, a pinned AL2023 repository, and crictl that you download by hand into lp/vendor/.
+
+4. WHAT THE SAMPLE WRITES OR CHANGES
+  - AWS resources tagged Project=<PREFIX>: IAM roles, KMS keys and key policies, ECR repositories and images, secrets
+    (ciphertext only), a build host, security group, volumes, snapshots, AMIs, a launch template, a node group, an access entry.
+  - Cluster objects: namespace kbdemo, a ResourceQuota, client pods (phase 1 also a DaemonSet and a device plugin).
+  - Local files: .state/ (resource ids, PCRs, demo secret plaintext), lp/out/, tests/out/, phase2/out/ (logs, no plaintext),
+    lp/policy/rendered/ (real ids), broker/cosign.pub; all are in .gitignore.
+  - The tests extend PCR4 and reboot a node and change a key policy (restored). Cleanup deletes only tagged resources.
+
+5. WHAT COULD GO WRONG (T1 to T13 and E1 to E3; evidence in docs/test-results.md)
+  T1  Unsigned, tampered or wrongly signed image asks for a secret: the broker refuses (unsigned, bad-signature).
+  T2  Image signed as application A asks for the secret of B: KMS refuses (encryption context app).
+  T3  Broker or node credentials used directly against KMS: explicit Deny (no attestation document).
+  T4  Boot loader or image changed, or a PCR extended at run time: KMS refuses. A tampered phase 2 image was refused.
+  T5  Another principal gets kms:Decrypt: explicit Deny for every principal except the broker or node role.
+  T6  Credentials stolen: RESIDUAL, PCRs do not bind account or cluster; the VPC condition and the role are the limit.
+  T7  ReEncrypt moves the ciphertext to another key: explicit Deny.
+  T8  An administrator signs any image as app=wallet: explicit Deny on kms:Sign except the signer. RESIDUAL: T13.
+  T9  Kubernetes RBAC or admission abused (create or exec, privileged pods, hostPath): NOT prevented. The scripts apply
+      only a ResourceQuota; the admission policies are examples, checked with a dry run only.
+  T10 Ciphertext of the attacker's choice sealed in place of a secret (kms:Encrypt + PutSecretValue): NOT prevented.
+  T11 Root on the node (including an SSM session) impersonates the broker or reads memory: NOT prevented.
+  T12 Image or public key replaced on the node: phase 2 covers them with PCR4; phase 1 does not.
+  T13 Someone with kms:PutKeyPolicy rewrites a key policy: NOT prevented (alert on PutKeyPolicy; restrict with an SCP).
+  E1  Ops gives itself more permissions: roles need the boundary, which cannot be changed or removed (explicit Deny);
+      AttachRolePolicy is limited to four AWS policies, PassRole to two roles.
+  E2  Ops uses a foreign resource or a name collision: changes need the tag Project=<PREFIX>; tagging afterwards is limited.
+  E3  Ops creates its own node group with any launch template: NOT prevented. The node role is capped by the boundary
+      and the release key still needs PCRs, but DaemonSet pods of the cluster run on that node.
+  Trust assumptions that this sample cannot enforce:
+  - Root on the node equals the broker; Kubernetes RBAC and admission are inside the trust boundary. The ops role and the
+    account administrators approve PCR4; whoever can PassRole the node role or change the launch template decides which
+    machines get the credentials.
+  - Changes while a node runs are not in PCR4 before the next reboot; the data disk is re-keyed at every boot, not measured.
+  - Builds are not bit-for-bit reproducible: KMS approves the artifact of one build, not a commit.
+  - One cosign key, no revocation service (delete the .sig in ECR), only cosign 2.x signatures; .metal types: no NitroTPM.
+  - Not tested: an ops machine without Internet, other Regions and EKS versions, explicit proxies.
+
+6. OUT OF SCOPE
+  - Production hardening, high availability, multi-cluster, multi-Region or multi-account use, SLAs, admission control that
+    checks signatures, signing key rotation, Secure Boot with your own keys (PCR7), reproducible builds, IPv6 clusters,
+    cosign 3.x, IRSA, protection of the secret after the application got it, denial of service.
+
+7. STATIC ANALYSIS NOTES (Bandit 1.8.6 and Semgrep 1.136.0 with the registry set p/default, run locally on the repository tree)
+  Run on the repository tree: no hard-coded credential, no private key, no AWS key pattern. The findings that are left, and why:
+  B103 (high), broker/keybroker/server.py: the socket /run/key-broker/sock/broker.sock is created with mode 0666. This is by design.
+       Client pods run with different user ids and mount the directory read-only. Access is decided by the broker, not by the file
+       mode: SO_PEERCRED gives the process id, /proc/<pid>/cgroup gives the container id, the container runtime gives the image
+       digest, and the image must carry a valid cosign signature for an app (unit tests broker/tests/test_identify.py,
+       test_server.py; e2e cases 1 to 3). The consequence is in section 5 (T1, T5): whoever can start a pod that mounts the socket is
+       a caller, and root on the node can reach the broker.
+  B108 (medium), broker/keybroker/attest.py and release.py: "/dev/shm" is the default for temporary files. It is a memory-backed
+       directory, chosen on purpose so that the temporary key and the envelope never reach the disk. The files are created with mkstemp
+       or NamedTemporaryFile (mode 0600) and removed after use.
+       Semgrep reports the same line (insecure-file-permissions).
+  Semgrep, broker/Dockerfile (missing-user): fixed in the image, which now defaults to user 65534. The DaemonSet still sets runAsUser 0 on
+       purpose (k8s/broker.yaml.tpl): containerd.sock is root:root 0660, /dev/tpmrm0 is root:tss 0660, and the broker creates its socket in a
+       hostPath directory that the kubelet creates as root. The README and section 5 (T1) say that the phase 1 broker is equivalent to node
+       root. Phase 2 runs the broker as a systemd service with no capability instead of a pod.
+  Semgrep, k8s/device-plugin.yaml (privileged-container, allow-privilege-escalation, run-as-non-root): no longer reported. The third-party plugin runs without privileged,
+       with a read-only root file system, all capabilities dropped, seccomp RuntimeDefault and only /dev/tpmrm0 mounted; on a NitroTPM node
+       it registered with the kubelet (devic.es/tpmrm: 8) and a pod that requested the resource got /dev/tpmrm0. An earlier version of this
+       note said that the plugin must be privileged; that was not tested and is wrong. The plugin still runs as root (trivy KSV-0012): as uid 65534 the plugin
+       stops with "bind: permission denied" on /var/lib/kubelet/device-plugins (root:root 0755), the directory of the kubelet socket.
+  trivy 0.77.0 config, on the two Dockerfiles and the manifests of k8s/ (k8s/broker.yaml.tpl rendered with example values): 13 findings
+       are left (1 high, 6 medium, 6 low), none new. Dockerfiles: 0. k8s/broker.yaml.tpl (6): hostPID (needed to map the peer process id
+       of SO_PEERCRED to its container), uid 0 (see above) and the hostPath of the containerd socket and of the broker directory.
+       k8s/device-plugin.yaml (6): root, the hostPath of the kubelet socket directory and of the TPM device, kube-system (the plugin has
+       priority class system-node-critical), and the registry ghcr.io (the image is pinned by digest). k8s/guardrails.yaml (1, low): the
+       quota only sets requests.devic.es/tpmrm to 0 on purpose; a CPU or memory quota would reject the client pods, which set no requests.
+       The demo image of the test client pods (demo/Dockerfile) now runs as user 65534. k8s/client-pod.sh builds the client pods with a
+       shell script, which trivy does not read.
+  B404 (low): the broker calls openssl, nitro-tpm-attest, a scrub script and crictl with an argument list and no shell.
+  B101 (low): all in test code (assert statements). lp/admin/policy-selftest.py starts no process: it calls iam:SimulateCustomPolicy
+       through boto3.
+  Coverage: Semgrep parses shell only in part (it printed parse warnings for most of the .sh files), so for the bash scripts it says
+  little; shellcheck at warning level reports nothing, and git-secrets is clean.

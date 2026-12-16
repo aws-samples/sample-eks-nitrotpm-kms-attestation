@@ -1,0 +1,68 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+# k8s/kyverno-require-signed.example.yaml - OPTIONAL hardening, NOT applied by lp/10-deploy.sh.
+# Admission control: in namespace kbdemo a pod is admitted only if every image is
+#   (1) from this account's ECR repositories <PREFIX>-* and referenced by digest, and
+#   (2) signed with the lp signing key (public key = broker/cosign.pub, the same key the key-broker trusts).
+# An unsigned or re-built image then cannot even start (without this policy it starts but gets 403 "unsigned").
+#
+# Requires: Kyverno (>= 1.12) installed by the cluster platform team; Kyverno's admission controller must be able to read
+# ECR (ecr:GetAuthorizationToken, ecr:BatchGetImage, ecr:GetDownloadUrlForLayer on <PREFIX>-* repositories), e.g. through
+# EKS Pod Identity / IRSA on its service account.
+# Render (on the ops machine, repository root):
+#   sed 's/^/              /' broker/cosign.pub > /tmp/cosign.pub.indented
+#   sed -e "s|__ACCOUNT__|<account>|g" -e "s|__REGION__|<region>|g" -e "s|__PREFIX__|nitrotpmpoc|g" \
+#       -e '/^__COSIGN_PUB__$/r /tmp/cosign.pub.indented' -e '/^__COSIGN_PUB__$/d' \
+#       k8s/kyverno-require-signed.example.yaml > /tmp/kyverno-require-signed.yaml
+#   kubectl apply -f /tmp/kyverno-require-signed.yaml
+# Effect on lp itself: the smoke test of lp/10-deploy.sh starts an UNSIGNED demo pod on purpose; with this policy that pod
+# is rejected at admission, so `smoke` fails - which is the proof the policy works. Run the deploy (or `--only smoke`)
+# before applying the policy, or accept that failure.
+# Status: not tested in the test environment. Try it with validationFailureAction: Audit first.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: __PREFIX__-require-signed-images
+  labels: {project: __PREFIX__}
+spec:
+  validationFailureAction: Enforce        # Audit = only report, do not block
+  background: false
+  webhookTimeoutSeconds: 30
+  rules:
+  - name: only-own-ecr-by-digest
+    match:
+      any:
+      - resources:
+          kinds: [Pod]
+          namespaces: [kbdemo]
+    validate:
+      message: "kbdemo: images must come from __ACCOUNT__.dkr.ecr.__REGION__.amazonaws.com/__PREFIX__-* and be referenced by @sha256 digest"
+      pattern:
+        spec:
+          =(initContainers):
+          - image: "__ACCOUNT__.dkr.ecr.__REGION__.amazonaws.com/__PREFIX__-*@sha256:*"
+          containers:
+          - image: "__ACCOUNT__.dkr.ecr.__REGION__.amazonaws.com/__PREFIX__-*@sha256:*"
+  - name: verify-cosign-signature
+    match:
+      any:
+      - resources:
+          kinds: [Pod]
+          namespaces: [kbdemo]
+    verifyImages:
+    - imageReferences:
+      - "__ACCOUNT__.dkr.ecr.__REGION__.amazonaws.com/__PREFIX__-*"
+      required: true
+      verifyDigest: true
+      mutateDigest: false
+      imageRegistryCredentials:
+        providers: ["amazon"]
+      attestors:
+      - entries:
+        - keys:
+            publicKeys: |-
+__COSIGN_PUB__
+            rekor:
+              ignoreTlog: true            # lp signs with --tlog-upload=false (no public transparency log)
+            ctlog:
+              ignoreSCT: true

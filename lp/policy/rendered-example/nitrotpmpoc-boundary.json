@@ -1,0 +1,307 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "SsmManagedInstance",
+      "Effect": "Allow",
+      "Resource": "*",
+      "Action": [
+        "ssm:DescribeAssociation",
+        "ssm:GetDeployablePatchSnapshotForInstance",
+        "ssm:GetDocument",
+        "ssm:DescribeDocument",
+        "ssm:GetManifest",
+        "ssm:ListAssociations",
+        "ssm:ListInstanceAssociations",
+        "ssm:PutInventory",
+        "ssm:PutComplianceItems",
+        "ssm:PutConfigurePackageResult",
+        "ssm:UpdateAssociationStatus",
+        "ssm:UpdateInstanceAssociationStatus",
+        "ssm:UpdateInstanceInformation",
+        "ssmmessages:*",
+        "ec2messages:*"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "<REGION>"
+        },
+        "ArnLike": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::<ACCOUNT>:role/nitrotpmpoc-p2-builder-role",
+            "arn:aws:iam::<ACCOUNT>:role/nitrotpmpoc-p2-node-role"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "NodeAndBuilderDescribe",
+      "Effect": "Allow",
+      "Resource": "*",
+      "Action": "ec2:Describe*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "<REGION>"
+        },
+        "ArnLike": {
+          "aws:PrincipalArn": "arn:aws:iam::<ACCOUNT>:role/nitrotpmpoc-p2-*-role"
+        }
+      }
+    },
+    {
+      "Sid": "NodeEniOps",
+      "Effect": "Allow",
+      "Resource": "*",
+      "Action": [
+        "ec2:AssignPrivateIpAddresses",
+        "ec2:UnassignPrivateIpAddresses",
+        "ec2:AssignIpv6Addresses",
+        "ec2:UnassignIpv6Addresses",
+        "ec2:CreateNetworkInterface",
+        "ec2:DeleteNetworkInterface",
+        "ec2:AttachNetworkInterface",
+        "ec2:DetachNetworkInterface",
+        "ec2:ModifyNetworkInterfaceAttribute"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "<REGION>"
+        },
+        "ArnLike": {
+          "aws:PrincipalArn": "arn:aws:iam::<ACCOUNT>:role/nitrotpmpoc-p2-node-role"
+        }
+      }
+    },
+    {
+      "Sid": "NodeReads",
+      "Effect": "Allow",
+      "Action": [
+        "eks:DescribeCluster",
+        "ecr:GetDownloadUrlForLayer",
+        "ecr:BatchGetImage",
+        "ecr:BatchCheckLayerAvailability",
+        "secretsmanager:GetSecretValue"
+      ],
+      "Resource": [
+        "arn:aws:eks:<REGION>:<ACCOUNT>:cluster/<CLUSTER>",
+        "arn:aws:ecr:*:<EKS_ECR_ACCOUNT>:repository/*",
+        "arn:aws:secretsmanager:<REGION>:<ACCOUNT>:secret:nitrotpmpoc/*"
+      ],
+      "Condition": {
+        "ArnLike": {
+          "aws:PrincipalArn": "arn:aws:iam::<ACCOUNT>:role/nitrotpmpoc-p2-node-role"
+        }
+      }
+    },
+    {
+      "Sid": "EcrAuthToken",
+      "Effect": "Allow",
+      "Action": "ecr:GetAuthorizationToken",
+      "Resource": "*",
+      "Condition": {
+        "ArnLike": {
+          "aws:PrincipalArn": "arn:aws:iam::<ACCOUNT>:role/nitrotpmpoc-p2-*-role"
+        }
+      }
+    },
+    {
+      "Sid": "EcrReadPrefixRepos",
+      "Effect": "Allow",
+      "Action": [
+        "ecr:GetDownloadUrlForLayer",
+        "ecr:BatchGetImage",
+        "ecr:BatchCheckLayerAvailability",
+        "ecr:GetRepositoryPolicy",
+        "ecr:DescribeRepositories",
+        "ecr:DescribeImages",
+        "ecr:ListImages",
+        "ecr:ListTagsForResource"
+      ],
+      "Resource": "arn:aws:ecr:<REGION>:<ACCOUNT>:repository/nitrotpmpoc-*"
+    },
+    {
+      "Sid": "DecryptPrefixAliasKeys",
+      "Effect": "Allow",
+      "Action": "kms:Decrypt",
+      "Resource": "arn:aws:kms:<REGION>:<ACCOUNT>:key/*",
+      "Condition": {
+        "ArnLike": {
+          "aws:PrincipalArn": "arn:aws:iam::<ACCOUNT>:role/nitrotpmpoc-p2-node-role"
+        },
+        "StringEquals": {
+          "aws:ResourceTag/Project": "nitrotpmpoc"
+        },
+        "ForAnyValue:StringLike": {
+          "kms:ResourceAliases": "alias/nitrotpmpoc-*"
+        }
+      }
+    },
+    {
+      "Sid": "EcrPushDemoRepo",
+      "Effect": "Allow",
+      "Action": [
+        "ecr:InitiateLayerUpload",
+        "ecr:UploadLayerPart",
+        "ecr:CompleteLayerUpload",
+        "ecr:PutImage"
+      ],
+      "Resource": "arn:aws:ecr:<REGION>:<ACCOUNT>:repository/nitrotpmpoc-demo",
+      "Condition": {
+        "ArnLike": {
+          "aws:PrincipalArn": "arn:aws:iam::<ACCOUNT>:role/nitrotpmpoc-p2-builder-role"
+        }
+      }
+    },
+    {
+      "Sid": "BuilderVolumeOpsTagged",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:AttachVolume",
+        "ec2:DetachVolume",
+        "ec2:DeleteVolume",
+        "ec2:CreateSnapshot"
+      ],
+      "Resource": [
+        "arn:aws:ec2:<REGION>:<ACCOUNT>:volume/*",
+        "arn:aws:ec2:<REGION>:<ACCOUNT>:instance/*"
+      ],
+      "Condition": {
+        "ArnLike": {
+          "aws:PrincipalArn": "arn:aws:iam::<ACCOUNT>:role/nitrotpmpoc-p2-builder-role"
+        },
+        "StringEquals": {
+          "aws:ResourceTag/Project": "nitrotpmpoc"
+        }
+      }
+    },
+    {
+      "Sid": "BuilderSnapshotSourceTagged",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:CreateVolume",
+        "ec2:RegisterImage"
+      ],
+      "Resource": "arn:aws:ec2:<REGION>::snapshot/*",
+      "Condition": {
+        "ArnLike": {
+          "aws:PrincipalArn": "arn:aws:iam::<ACCOUNT>:role/nitrotpmpoc-p2-builder-role"
+        },
+        "StringEquals": {
+          "aws:ResourceTag/Project": "nitrotpmpoc"
+        }
+      }
+    },
+    {
+      "Sid": "NodeEniTagOnCreate",
+      "Effect": "Allow",
+      "Action": "ec2:CreateTags",
+      "Resource": "arn:aws:ec2:<REGION>:<ACCOUNT>:network-interface/*",
+      "Condition": {
+        "StringEquals": {
+          "ec2:CreateAction": "CreateNetworkInterface"
+        }
+      }
+    },
+    {
+      "Sid": "NodeEniTagOwnPrimary",
+      "Effect": "Allow",
+      "Action": "ec2:CreateTags",
+      "Resource": "arn:aws:ec2:<REGION>:<ACCOUNT>:network-interface/*",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/Project": "nitrotpmpoc"
+        },
+        "ForAllValues:StringEquals": {
+          "aws:TagKeys": [
+            "cluster.k8s.amazonaws.com/name",
+            "eks:eni:owner",
+            "node.k8s.amazonaws.com/instance_id"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "BuilderCreateNewVolume",
+      "Effect": "Allow",
+      "Action": "ec2:CreateVolume",
+      "Resource": "arn:aws:ec2:<REGION>:<ACCOUNT>:volume/*",
+      "Condition": {
+        "ArnLike": {
+          "aws:PrincipalArn": "arn:aws:iam::<ACCOUNT>:role/nitrotpmpoc-p2-builder-role"
+        },
+        "StringEquals": {
+          "aws:RequestTag/Project": "nitrotpmpoc"
+        },
+        "ForAllValues:StringEquals": {
+          "aws:TagKeys": [
+            "Project",
+            "Name"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "BuilderCreateNewSnapshot",
+      "Effect": "Allow",
+      "Action": "ec2:CreateSnapshot",
+      "Resource": "arn:aws:ec2:<REGION>::snapshot/*",
+      "Condition": {
+        "ArnLike": {
+          "aws:PrincipalArn": "arn:aws:iam::<ACCOUNT>:role/nitrotpmpoc-p2-builder-role"
+        },
+        "StringEquals": {
+          "aws:RequestTag/Project": "nitrotpmpoc"
+        },
+        "ForAllValues:StringEquals": {
+          "aws:TagKeys": [
+            "Project",
+            "Name"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "BuilderRegisterNewImage",
+      "Effect": "Allow",
+      "Action": "ec2:RegisterImage",
+      "Resource": "arn:aws:ec2:<REGION>::image/*",
+      "Condition": {
+        "ArnLike": {
+          "aws:PrincipalArn": "arn:aws:iam::<ACCOUNT>:role/nitrotpmpoc-p2-builder-role"
+        },
+        "StringEquals": {
+          "aws:RequestTag/Project": "nitrotpmpoc"
+        },
+        "ForAllValues:StringEquals": {
+          "aws:TagKeys": [
+            "Project",
+            "Name"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "BuilderTagOnCreate",
+      "Effect": "Allow",
+      "Action": "ec2:CreateTags",
+      "Resource": [
+        "arn:aws:ec2:<REGION>:<ACCOUNT>:volume/*",
+        "arn:aws:ec2:<REGION>::snapshot/*",
+        "arn:aws:ec2:<REGION>::image/*"
+      ],
+      "Condition": {
+        "ArnLike": {
+          "aws:PrincipalArn": "arn:aws:iam::<ACCOUNT>:role/nitrotpmpoc-p2-builder-role"
+        },
+        "StringEquals": {
+          "aws:RequestTag/Project": "nitrotpmpoc",
+          "ec2:CreateAction": [
+            "CreateVolume",
+            "CreateSnapshot",
+            "RegisterImage"
+          ]
+        }
+      }
+    }
+  ]
+}

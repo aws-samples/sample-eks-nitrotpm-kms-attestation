@@ -1,0 +1,20 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+# eksntpm phase 2: writable data disk (2nd EBS volume) for containerd / kubelet / pod logs.
+# The root file system is read-only erofs + an in-memory overlay; this keeps image layers and pod data off RAM.
+[Unit]
+Description=eksntpm data disk for containerd and kubelet
+DefaultDependencies=no
+After=local-fs.target systemd-udev-settle.service
+Before=containerd.service kubelet.service nodeadm-config.service soci-snapshotter.socket soci-snapshotter.service
+Wants=systemd-udev-settle.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/eksntpm-data-disk
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target

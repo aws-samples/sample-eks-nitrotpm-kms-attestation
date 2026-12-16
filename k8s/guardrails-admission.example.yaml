@@ -1,0 +1,115 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+# EXAMPLE ONLY (not applied by the scripts: these are cluster-scoped objects and the test cluster was shared).
+# Kubernetes ValidatingAdmissionPolicy (admissionregistration.k8s.io/v1, GA since 1.30; no extra controller needed).
+# Validated with `kubectl apply --dry-run=server` against EKS 1.34 only; enforcement itself was not tested.
+#
+# 1. eksntpm-tpm-device-only-key-broker: in every namespace except key-broker, a pod may not request the TPM device
+#    devic.es/tpmrm (TPM device + broker-role credentials = ability to attest and call KMS Decrypt for any app).
+# 2. eksntpm-client-hostpath: in namespaces labelled key-broker-client=true (k8s/guardrails.yaml), the only allowed
+#    hostPath is /run/key-broker/sock, and every container that mounts it must mount it readOnly.
+# 3. eksntpm-client-no-host-access: in the same namespaces, no privileged container, no hostPID / hostNetwork / hostIPC,
+#    no added capabilities (containers, initContainers and ephemeralContainers). A privileged container sees every
+#    host device (including /dev/tpmrm0, bypassing the devic.es/tpmrm quota) and is node root, so it could also read
+#    the broker's projected Pod Identity token from the node; PSA "privileged" (needed for the hostPath) allows all of it.
+# Also restrict with RBAC who may create/exec pods in namespace key-broker (see docs/design.md, "Known gaps and phase 2", item 7).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: eksntpm-tpm-device-only-key-broker, labels: {project: eksntpm}}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE", "UPDATE"], resources: ["pods"]}
+  variables:
+  - name: containers
+    expression: >-
+      object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers : [])
+  validations:
+  - expression: >-
+      variables.containers.all(c, !has(c.resources) ||
+        ((!has(c.resources.limits) || !('devic.es/tpmrm' in c.resources.limits)) &&
+         (!has(c.resources.requests) || !('devic.es/tpmrm' in c.resources.requests))))
+    message: "devic.es/tpmrm (NitroTPM) may only be requested in namespace key-broker"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: eksntpm-tpm-device-only-key-broker, labels: {project: eksntpm}}
+spec:
+  policyName: eksntpm-tpm-device-only-key-broker
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+      - {key: kubernetes.io/metadata.name, operator: NotIn, values: [key-broker]}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: eksntpm-client-hostpath, labels: {project: eksntpm}}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE", "UPDATE"], resources: ["pods"]}
+  variables:
+  - name: hostVols
+    expression: >-
+      has(object.spec.volumes) ? object.spec.volumes.filter(v, has(v.hostPath)) : []
+  - name: hostVolNames
+    expression: "variables.hostVols.map(v, v.name)"
+  - name: containers
+    expression: >-
+      object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers : [])
+  validations:
+  - expression: "variables.hostVols.all(v, v.hostPath.path == '/run/key-broker/sock')"
+    message: "the only hostPath allowed in a key-broker client namespace is /run/key-broker/sock"
+  - expression: >-
+      variables.containers.all(c, !has(c.volumeMounts) ||
+        c.volumeMounts.all(m, !(m.name in variables.hostVolNames) || (has(m.readOnly) && m.readOnly)))
+    message: "/run/key-broker/sock must be mounted readOnly"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: eksntpm-client-hostpath, labels: {project: eksntpm}}
+spec:
+  policyName: eksntpm-client-hostpath
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels: {key-broker-client: "true"}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: eksntpm-client-no-host-access, labels: {project: eksntpm}}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE", "UPDATE"], resources: ["pods", "pods/ephemeralcontainers"]}
+  variables:
+  - name: scs
+    expression: >-
+      object.spec.containers.map(c, has(c.securityContext) ? [c.securityContext] : []) +
+      (has(object.spec.initContainers) ? object.spec.initContainers.map(c, has(c.securityContext) ? [c.securityContext] : []) : []) +
+      (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers.map(c, has(c.securityContext) ? [c.securityContext] : []) : [])
+  validations:
+  - expression: >-
+      !(has(object.spec.hostPID) && object.spec.hostPID) &&
+      !(has(object.spec.hostNetwork) && object.spec.hostNetwork) &&
+      !(has(object.spec.hostIPC) && object.spec.hostIPC)
+    message: "hostPID / hostNetwork / hostIPC are not allowed in a key-broker client namespace"
+  - expression: "variables.scs.all(l, l.all(sc, !has(sc.privileged) || !sc.privileged))"
+    message: "privileged containers are not allowed in a key-broker client namespace"
+  - expression: >-
+      variables.scs.all(l, l.all(sc, !has(sc.capabilities) || !has(sc.capabilities.add) || size(sc.capabilities.add) == 0))
+    message: "adding capabilities is not allowed in a key-broker client namespace"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: eksntpm-client-no-host-access, labels: {project: eksntpm}}
+spec:
+  policyName: eksntpm-client-no-host-access
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels: {key-broker-client: "true"}

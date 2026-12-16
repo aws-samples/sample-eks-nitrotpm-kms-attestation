@@ -1,0 +1,57 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+# eksntpm phase 2: key-broker baked into the measured read-only root (code /opt/key-broker, public key
+# /etc/key-broker/cosign.pub, config /etc/key-broker/config.json). Runs as root on the host, uses /dev/tpmrm0 directly and
+# the node instance role (IMDS, hop limit 1) for ECR / Secrets Manager / KMS. Nothing is read from the data disk.
+# __ACCOUNT__ / __REGION__ are filled in by phase2/build/40-build-eks.sh (file installed without the .in suffix).
+[Unit]
+Description=eksntpm key-broker (signed image -> attested KMS key release)
+After=containerd.service network-online.target
+Wants=containerd.service network-online.target
+
+[Service]
+Type=simple
+Environment=PYTHONPATH=/opt/key-broker
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=AWS_REGION=__REGION__
+Environment=KB_CONFIG=/etc/key-broker/config.json
+Environment=KB_PUBKEY=/etc/key-broker/cosign.pub
+Environment=KB_REGISTRY_HOSTS=__ACCOUNT__.dkr.ecr.__REGION__.amazonaws.com
+Environment=KB_SCRUB=/opt/key-broker/tpm-scrub.sh
+Environment=KB_SOCKET=/run/key-broker/sock/broker.sock
+Environment=KB_LOCK=/run/key-broker/tpm.lock
+Environment=CONTAINER_RUNTIME_ENDPOINT=unix:///run/containerd/containerd.sock
+# /run/key-broker (socket dir sock/ + tpm.lock) survives broker restarts: client pods bind-mount /run/key-broker/sock
+# via hostPath, a new directory inode would leave them with a stale mount
+RuntimeDirectory=key-broker
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+# Hardening = systemd equivalent of the phase-1 DaemonSet securityContext. Runs as uid 0 but with NO capabilities:
+# /dev/tpmrm0 is root:tss 0660, the containerd socket root:root 0660 (owner uid 0 -> no CAP_DAC_OVERRIDE needed),
+# /proc/<pid>/cgroup and /proc/<pid>/stat of other processes are world-readable (so no ProtectProc=/PrivatePIDs).
+# Checked with systemd-run on the LAB node and on the prod node (CapEff, NoNewPrivs and Seccomp in /proc/<pid>/status).
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ReadWritePaths=/dev/shm
+PrivateTmp=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+LockPersonality=yes
+DevicePolicy=closed
+DeviceAllow=/dev/tpmrm0 rw
+ExecStart=/usr/bin/python3 -m keybroker.server
+Restart=always
+RestartSec=5
+# broker logs (JSON lines) to the journal only; the console gets only eksntpm-evidence
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

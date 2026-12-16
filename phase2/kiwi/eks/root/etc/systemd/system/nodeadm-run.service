@@ -1,0 +1,16 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+# eksntpm phase 2: copy of the EKS AMI unit, config source = baked file only (no imds://user-data).
+[Unit]
+Description=EKS Nodeadm Run
+Documentation=https://github.com/awslabs/amazon-eks-ami
+After=nodeadm-config.service
+Requires=nodeadm-config.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/nodeadm init --skip config --config-source file:///etc/eks/nodeadm.d/ --config-cache /run/eks/nodeadm/config.json
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target

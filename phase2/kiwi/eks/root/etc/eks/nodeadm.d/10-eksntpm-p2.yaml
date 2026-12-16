@@ -1,0 +1,17 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+# eksntpm phase 2: PLACEHOLDER (committed). The real NodeConfig is generated into the BUILD TREE by
+# phase2/build/40-nodeconfig.sh (called by phase2/build/40-build-eks.sh, from describe-cluster); 40-build-eks.sh dies
+# unless the generated cluster name == $CLUSTER and the endpoint == the describe-cluster endpoint. EC2 userdata is ignored.
+apiVersion: node.eks.aws/v1alpha1
+kind: NodeConfig
+spec:
+  cluster:
+    name: __CLUSTER__
+    apiServerEndpoint: __ENDPOINT__
+    certificateAuthority: __CA__
+    cidr: __CIDR__
+  kubelet:
+    flags:
+      - --node-labels=nitrotpm=true,eksntpm-phase=2
+      - --register-with-taints=nitrotpm=true:NoSchedule

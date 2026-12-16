@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+  SPDX-License-Identifier: Apache-2.0
+  Derived from amazonlinux/kiwi-image-descriptions-examples (al2023/attestable-image-example), licensed under the Apache License 2.0; see THIRD-PARTY-LICENSES.
+-->
+<!--
+  eksntpm phase 2: Attestable EKS node image (EKS 1.34, AL2023, x86_64).
+  Based on the official al2023/attestable-image-example (kiwi-image-descriptions-examples 1.0.2); changes vs the example:
+  - kernel 6.12 (ami-minimal-kernel6.12, same kernel as the EKS AL2023 1.34 AMI) instead of 6.1
+  - EKS packages from the AL2023 repo, pinned to the versions in the source EKS AMI (containerd, runc, nerdctl, soci-snapshotter, ...)
+  - zram-generator(-defaults) removed (kubelet refuses to start with swap on)
+  - EKS files (nodeadm, kubelet, ecr-credential-provider, units, sysctl, ...) copied from the EKS AMI by
+    phase2/build/40-build-eks.sh into root/ before the build (list: phase2/kiwi/eks-files.list)
+  - NodeConfig baked into /etc/eks/nodeadm.d/, nodeadm units read only that (no userdata)
+  - data disk unit (second EBS volume for containerd/kubelet/pod logs)
+  - bigger erofs partition / disk (3 GiB / 6 GiB)
+  - profiles: "lab" keeps amazon-ssm-agent + troubleshooting tools; "prod" ignores amazon-ssm-agent
+  - key-broker (broker/keybroker, tpm-scrub.sh, cosign.pub, crictl) staged into root/ by 40-build-eks.sh, systemd
+    eksntpm-key-broker.service; boot evidence on the console (eksntpm-evidence.service)
+-->
+<image schemaversion="7.5" name="eksntpm-p2-eks">
+    <description type="system">
+        <author>eksntpm</author>
+        <contact>https://aws.amazon.com/linux/amazon-linux-2023/</contact>
+        <specification>eksntpm phase 2 Attestable EKS 1.34 node image (based on AL2023 Attestable Image Example)</specification>
+        <license>Apache License 2.0</license>
+    </description>
+    <profiles>
+        <profile name="lab" description="LAB variant: with amazon-ssm-agent for troubleshooting"/>
+        <profile name="prod" description="production variant: no operator access"/>
+    </profiles>
+    <preferences>
+        <version>1.0.0</version>
+        <packagemanager>dnf</packagemanager>
+        <locale>en_US</locale>
+        <keytable>us</keytable>
+        <timezone>UTC</timezone>
+        <rpm-check-signatures>true</rpm-check-signatures>
+        <type
+            image="oem"
+            filesystem="xfs"
+            kernelcmdline="console=ttyS0 rd.shell=0 systemd.getty_auto=false rd.kiwi.verity_options=panic-on-corruption"
+            firmware="uefi"
+            overlayroot="true"
+            overlayroot_write_partition="false"
+            overlayroot_readonly_filesystem="erofs"
+            overlayroot_readonly_partsize="3072"
+            erofscompression="lz4hc,level=12"
+            eficsm="false"
+            verity_blocks="all"
+            bootpartition="false"
+            efipartsize="200"
+            editbootinstall="edit_boot_install.sh">
+        <oemconfig>
+            <oem-resize>false</oem-resize>
+        </oemconfig>
+        <bootloader name="systemd_boot" timeout="0"/>
+        <initrd action="setup">
+            <dracut uefi="true"/>
+        </initrd>
+        <size unit="G">6</size>
+        </type>
+    </preferences>
+
+    <!-- pinned to a fixed AL2023 release (reproducibility): 2023.12.20261016 = what "latest" resolved to when this
+         description was written. Change only together with a new approved PCR set. -->
+    <repository priority="2" package_gpgcheck="true" sourcetype="mirrorlist" customize="add-gpg-key.sh">
+            <source path="https://cdn.amazonlinux.com/al2023/core/mirrors/2023.12.20261016/$basearch/mirror.list"/>
+    </repository>
+
+    <packages type="image">
+        <namedCollection name="core"/>
+        <namedCollection name="ami-minimal-kernel6.12"/>
+        <package name="pciutils"/>
+        <package name="gzip"/>
+        <package name="awscli"/>
+        <package name="veritysetup"/>
+        <package name="systemd-boot"/>
+        <package name="tar"/>
+        <package name="cryptsetup"/>
+        <package name="dracut-kiwi-verity"/>
+        <package name="dracut-kiwi-overlay"/>
+        <package name="aws-nitro-tpm-tools"/>
+        <package name="systemd-resolved"/>
+        <package name="amazon-chrony-config"/>
+        <package name="binutils"/>
+        <!-- EKS node runtime: same versions as the source EKS AMI (amazon-eks-node-al2023-x86_64-standard-1.34-<build date>) -->
+        <package name="containerd-2.3.5-1.amzn2023.0.1"/>
+        <package name="runc-1.4.3-1.amzn2023.0.1"/>
+        <package name="nerdctl-2.3.5-1.amzn2023.0.1"/>
+        <package name="soci-snapshotter-0.16.0-1.amzn2023.0.1"/>
+        <package name="iptables-nft"/>
+        <package name="conntrack-tools"/>
+        <package name="ipvsadm"/>
+        <package name="nftables"/>
+        <package name="socat"/>
+        <package name="ethtool"/>
+        <package name="jq"/>
+        <package name="xfsprogs"/>
+        <package name="ec2-utils"/>
+        <package name="amazon-ec2-net-utils"/>
+        <package name="which"/>
+        <package name="tpm2-tools"/>
+        <!-- key-broker runtime, same as the phase-1 broker container; boto3 1.40.31 supports KMS Decrypt Recipient -->
+        <package name="python3"/>
+        <package name="python3-boto3-1.40.31-1.amzn2023.0.1"/>
+        <package name="python3-cryptography"/>
+        <package name="openssl"/>
+        <package name="util-linux"/>
+        <!-- Don't install these packages -->
+        <ignore name="zram-generator"/>
+        <ignore name="zram-generator-defaults"/>
+        <ignore name="ec2-hibinit-agent"/>
+        <ignore name="grubby"/>
+        <ignore name="grub2-pc-modules"/>
+        <ignore name="grub2-tools"/>
+        <ignore name="grub2-efi-aa64-ec2"/>
+        <ignore name="grub2-efi-aa64"/>
+        <ignore name="grub2-efi-aa64-modules"/>
+        <ignore name="grub2-efi-x64-ec2"/>
+        <ignore name="grub2-efi-x64"/>
+        <ignore name="grub2-efi-x64-modules"/>
+        <ignore name="firewalld"/>
+        <ignore name="amazon-linux-repo-s3"/>
+        <ignore name="amazon-linux-repo-cdn"/>
+        <!-- Remove operator access by not installing these packages -->
+        <ignore name="openssh-server"/>
+        <ignore name="cloud-init"/>
+        <ignore name="cloud-init-cfg-ec2"/>
+        <ignore name="update-motd" />
+        <ignore name="ec2-instance-connect"/>
+    </packages>
+    <packages type="image" profiles="lab">
+        <package name="amazon-ssm-agent-3.3.5390.0-1.amzn2023"/>
+    </packages>
+    <packages type="image" profiles="prod">
+        <ignore name="amazon-ssm-agent"/>
+    </packages>
+    <packages type="bootstrap">
+        <package name="system-release"/>
+        <package name="dnf"/>
+        <!-- Ignoring these packages forces the use of the minimal versions -->
+        <ignore name="libcurl"/>
+        <ignore name="curl"/>
+        <ignore name="gnupg2"/>
+    </packages>
+</image>

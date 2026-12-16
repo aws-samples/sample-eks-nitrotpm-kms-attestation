@@ -1,0 +1,73 @@
+#!/bin/bash
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+# shellcheck disable=SC2034  # variables used by sourced files, remote scripts or kept for readability; unused loop counters
+# eksntpm phase 2: EPHEMERAL data disk for containerd / kubelet / pod logs.
+# The data disk is outside the measured image, so it must not carry anything across boots: at EVERY boot it is opened
+# with dm-crypt (plain mode) under a FRESH RANDOM key read from /dev/urandom (never stored anywhere) and formatted.
+# Whatever was on the disk before (previous boot, or content pre-seeded by someone with access to the EBS volume) is
+# unreadable ciphertext; containerd's content store, kubelet state and pod logs start empty on every boot.
+# Disk selection does NOT rely on a label (labels are attacker-controlled): the data disk is the whole disk that
+#   - is TYPE=disk, has no partitions and no holders, is not read-only, is >= 10 GiB,
+#   - is not the parent of the root (dm-verity) device or of any partition.
+# Fail closed: any error -> exit 1 -> eksntpm-data-disk.service fails -> nodeadm-config (Requires=) does not start.
+set -u
+MNT=/mnt/data; NAME=eksntpm-data; MIN=$((10 * 1024 * 1024 * 1024))
+DIRS="/var/lib/containerd /var/lib/kubelet /var/log/pods /var/log/containers"
+die() { echo "eksntpm-data-disk: FAIL: $*"; lsblk -o NAME,TYPE,SIZE,RO,FSTYPE,MOUNTPOINTS 2>&1; exit 1; }
+# disks that must never be used: parents of the dm-verity root's backing devices and of every partition
+rootdisks() {
+  local v s
+  v=$(basename "$(readlink -f /dev/mapper/verityroot 2>/dev/null)")
+  [ -n "$v" ] && [ -d "/sys/block/$v/slaves" ] || return 1
+  for s in /sys/block/"$v"/slaves/*; do lsblk -ndpo PKNAME "/dev/$(basename "$s")"; done
+  lsblk -nrpo PKNAME,TYPE | awk '$2=="part"{print $1}'
+}
+pick() {
+  local ex d b
+  ex=$(rootdisks | sort -u | grep .) || return 1
+  for d in $(lsblk -dnpo NAME,TYPE | awk '$2=="disk"{print $1}' | sort); do
+    b=$(basename "$d")
+    grep -qx "$d" <<< "$ex" && continue                                  # root disk (or a partitioned disk)
+    [ "$(lsblk -no NAME "$d" | wc -l)" -eq 1 ] || continue               # has partitions / children
+    [ -z "$(ls -A "/sys/block/$b/holders" 2>/dev/null)" ] || continue    # already in use
+    [ "$(cat "/sys/block/$b/ro" 2>/dev/null)" = 0 ] || continue          # read-only
+    [ "$(lsblk -bdno SIZE "$d")" -ge "$MIN" ] || continue                # too small
+    echo "$d"; return 0
+  done
+  return 1
+}
+DEV=""
+for i in $(seq 1 90); do DEV=$(pick) && break; DEV=""; sleep 1; done
+[ -n "$DEV" ] || die "no data disk found (whole disk, no partitions, rw, >= 10 GiB, not the root disk)"
+echo "eksntpm-data-disk: using $DEV ($(lsblk -bdno SIZE "$DEV") bytes), root disk(s): $(rootdisks | sort -u | tr '\n' ' ')"
+[ -e "/dev/mapper/$NAME" ] && die "/dev/mapper/$NAME already exists"
+modprobe dm_crypt 2>/dev/null || true
+# fresh random 512-bit key (AES-XTS 2x256) from /dev/urandom; the key exists only in the kernel's dm table for this boot
+cryptsetup open --type plain --cipher aes-xts-plain64 --key-size 512 --key-file /dev/urandom "$DEV" "$NAME" \
+  || die "cryptsetup open $DEV"
+[ "$(dmsetup table "$NAME" | cut -d' ' -f3)" = crypt ] || die "dm table of $NAME is not crypt"
+mkfs.xfs -f -q "/dev/mapper/$NAME" || die "mkfs.xfs /dev/mapper/$NAME"
+mkdir -p "$MNT" && mount -o noatime "/dev/mapper/$NAME" "$MNT" || die "mount $MNT"
+# bind source of a target directory on the data disk; the ONLY place this path is derived (bind mount + evidence)
+bindsrc() { echo "$MNT/$(echo "${1#/}" | tr / _)"; }
+for p in $DIRS; do
+  s=$(bindsrc "$p"); mkdir -p "$s" "$p" || die "mkdir $s $p"
+  mountpoint -q "$p" || mount --bind "$s" "$p" || die "bind $p"
+done
+# evidence right after mount (console): mapping type, fs, entries in the fresh containerd root (expect 0)
+echo "eksntpm-data-disk: dmsetup table $NAME: $(dmsetup table "$NAME" | cut -d' ' -f1-3)"
+# containerd root: the REAL bind source (same bindsrc as the bind mount) must exist, be what is mounted on
+# /var/lib/containerd, and be empty; listing errors are fatal (a missing path must not read as "0 entries")
+CS=$(bindsrc /var/lib/containerd)
+[ -d "$CS" ] || die "bind source $CS missing"
+CM="$(findmnt -no MAJ:MIN,FSROOT /var/lib/containerd | tail -1)" || die "/var/lib/containerd not mounted"
+read -r CMM CMR <<< "$CM"; MM=$(findmnt -no MAJ:MIN "$MNT" | tail -1 | tr -d ' ')   # findmnt pads columns
+[ "$CMM" = "$MM" ] && [ "$CMR" = "/${CS#$MNT/}" ] \
+  || die "/var/lib/containerd is '$CM', not $CS on $MNT ($MM)"
+CL=$(ls -A "$CS") || die "ls $CS"
+CE=$(printf '%s' "$CL" | grep -c .)
+echo "eksntpm-data-disk: containerd root entries after mount: $CE (bind source $CS, mounted on /var/lib/containerd: dev $CMM fsroot $CMR)"
+[ "$CE" = 0 ] || die "containerd root $CS not empty after mkfs ($CE entries)"
+lsblk -f "$DEV"
+findmnt -R "$MNT"; for p in $DIRS; do findmnt "$p"; done
